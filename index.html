@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Tulja</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon.svg">
+<meta name="theme-color" content="#7a1f4b">
+<style>
+:root{color-scheme:light dark;--bg:#fbf7fa;--card:#fff;--ink:#2a1522;--acc:#7a1f4b;--on:#fff;--line:#e4d3dd}
+@media(prefers-color-scheme:dark){:root{--bg:#1a1218;--card:#271b24;--ink:#f3e8ef;--acc:#f0a6c8;--on:#2a1522;--line:#453340}}
+body{margin:0 auto;max-width:640px;padding:16px;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
+h1{margin:0;color:var(--acc)}
+.row{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
+button,textarea{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 14px}
+.main{background:var(--acc);color:var(--on)}
+textarea{width:100%;box-sizing:border-box}
+.m{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 14px;margin:8px 0;white-space:pre-wrap}
+.me{margin-left:15%;border-color:var(--acc)}
+</style></head><body>
+<h1>Tulja</h1>
+<small id="status"></small>
+<div class="row">
+<button class="main" data-a="Plan today's practice from my past mistakes and start it.">Start practice</button>
+<button data-a="Give me a game that trains my weak points.">Game</button>
+<button data-a="Do a mock job interview with me.">Interview</button>
+<button data-a="Summarise my common mistakes and what to practise next.">My progress</button>
+<button id="keyBtn">API key</button>
+</div>
+<div id="chat"></div>
+<textarea id="text" rows="3" placeholder="Speak or type in English…"></textarea>
+<div class="row"><button id="mic">🎤 Speak</button><button class="main" id="send">Send</button></div>
+<script>
+const $=id=>document.getElementById(id);
+const load=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch(e){return d}};
+let memory=load('tulja',{mistakes:[],turns:0}),history_=[],busy=false;
+const status=t=>$('status').textContent=t||`Answers practised: ${memory.turns}`;
+status();
+function setKey(){const k=prompt('Paste your Groq API key');if(k)localStorage.setItem('groqKey',JSON.stringify(k.trim()))}
+$('keyBtn').onclick=setKey;
+function add(t,me){const d=document.createElement('div');d.className='m'+(me?' me':'');d.textContent=t;$('chat').append(d);d.scrollIntoView({block:'nearest'});return d}
+function say(t){if(!window.speechSynthesis)return;speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(t);u.lang='en-IN';u.rate=.95;speechSynthesis.speak(u)}
+async function send(text,isButton){
+ if(busy||!text.trim())return;
+ if(!load('groqKey'))setKey();
+ if(!load('groqKey'))return;
+ busy=true;add(text,true);const wait=add('Thinking…');
+ history_.push({role:'user',content:text});
+ const rules=`You are Tulja, an English speaking practice agent. The learner understands English but cannot speak it fluently yet, and wants confidence for interviews and work. Use simple English, short replies, one question or game round at a time. Choose practice using past mistakes: ${JSON.stringify(memory.mistakes.slice(-20))}. Answers so far: ${memory.turns}.
+Return only JSON: {"reply":"what you say","mistakes":[{"said":"","better":"","why":""}]}. List only real mistakes in the latest message, ignoring punctuation and capitals; use [] if none or if it is a button command.`;
+ try{
+  const res=await fetch('https://api.groq.com/openai/v1/chat/completions',{method:'POST',
+   headers:{'Content-Type':'application/json',Authorization:'Bearer '+load('groqKey')},
+   body:JSON.stringify({model:'openai/gpt-oss-120b',reasoning_effort:'low',response_format:{type:'json_object'},messages:[{role:'system',content:rules},...history_.slice(-12)]})});
+  if(!res.ok)throw res.status;
+  const r=JSON.parse((await res.json()).choices[0].message.content);
+  const m=Array.isArray(r.mistakes)?r.mistakes:[];
+  history_.push({role:'assistant',content:r.reply});
+  wait.textContent=r.reply+m.map(x=>`\n\n✏️ You said: ${x.said}\nBetter: ${x.better}\n${x.why}`).join('');
+  say(r.reply);
+  if(!isButton)memory.turns++;
+  memory.mistakes=memory.mistakes.concat(m).slice(-40);
+  localStorage.setItem('tulja',JSON.stringify(memory));status();
+ }catch(e){
+  history_.pop();if(!isButton)$('text').value=text;
+  wait.textContent=e===401?'Wrong API key. Tap "API key" and paste it again.':e===429?'Groq limit reached. Wait a minute and try again.':'Could not reply. Check your internet and try again.';
+ }
+ busy=false;
+}
+$('send').onclick=()=>{if(busy)return;const t=$('text').value;$('text').value='';send(t)};
+document.querySelectorAll('[data-a]').forEach(b=>b.onclick=()=>send(b.dataset.a,true));
+$('mic').onclick=()=>{
+ const R=window.SpeechRecognition||window.webkitSpeechRecognition;
+ const no=()=>status('Voice input is not working. Use the mic on your keyboard.');
+ if(!R)return no();
+ const r=new R();r.lang='en-IN';
+ r.onresult=e=>$('text').value+=e.results[0][0].transcript+' ';
+ r.onerror=no;r.onend=()=>$('mic').textContent='🎤 Speak';
+ window.speechSynthesis?.cancel();r.start();$('mic').textContent='Listening…';
+};
+</script></body></html>
